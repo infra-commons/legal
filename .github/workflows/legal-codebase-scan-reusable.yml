@@ -75,7 +75,7 @@ jobs:
       # Board-add token (infra-commons/meta#1656) — copied from legal-capture-findings-reusable.yml;
       # see the comments there. Skipped when the caller doesn't forward the key, and never fails
       # the job when minting fails: the scan and its filing run either way.
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: board-token
         if: ${{ env.BOARD_APP_KEY_SET == 'true' }}
         continue-on-error: true
