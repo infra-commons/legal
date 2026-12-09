@@ -205,7 +205,7 @@ jobs:
 
       - name: Capture legal findings from the merged diff
         env:
-          ANTHROPIC_API_KEY: ${{ steps.foundry_token.outputs.token }}
+          FOUNDRY_BEARER_TOKEN: ${{ steps.foundry_token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BEFORE_SHA: ${{ github.event.before }}
@@ -1407,7 +1407,7 @@ jobs:
           # ── Entry point ────────────────────────────────────────────────────
 
           def main() -> None:
-              api_key  = os.environ.get("ANTHROPIC_API_KEY", "")
+              api_key  = os.environ.get("FOUNDRY_BEARER_TOKEN", "")
               token    = os.environ.get("GITHUB_TOKEN", "")
               repo     = os.environ.get("REPO", "")
               run_url  = os.environ.get("RUN_URL", "")
@@ -1417,7 +1417,7 @@ jobs:
               board_owner = repo.split("/", 1)[0] if repo else ""
 
               missing = [k for k, v in {
-                  "ANTHROPIC_API_KEY": api_key, "GITHUB_TOKEN": token,
+                  "FOUNDRY_BEARER_TOKEN": api_key, "GITHUB_TOKEN": token,
                   "REPO": repo,
               }.items() if not v]
               if missing:
