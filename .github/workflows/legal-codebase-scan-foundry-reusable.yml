@@ -115,7 +115,7 @@ jobs:
 
       - name: Run legal codebase scan
         env:
-          ANTHROPIC_API_KEY: ${{ steps.foundry_token.outputs.token }}
+          FOUNDRY_BEARER_TOKEN: ${{ steps.foundry_token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           JURISDICTIONS: ${{ inputs.jurisdictions }}
@@ -170,7 +170,7 @@ jobs:
           REPO = os.environ.get("REPO", "")
           JURISDICTIONS = os.environ.get("JURISDICTIONS", "NZ,AU")
           GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-          API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+          API_KEY = os.environ.get("FOUNDRY_BEARER_TOKEN", "")
 
           # Files to scan — ordered by legal risk priority.
           INCLUDE_PATTERNS = [
@@ -655,7 +655,7 @@ jobs:
 
           def main() -> None:
               if not API_KEY:
-                  print("ANTHROPIC_API_KEY not set — aborting.", file=sys.stderr)
+                  print("FOUNDRY_BEARER_TOKEN not set — aborting.", file=sys.stderr)
                   sys.exit(1)
 
               print(f"Collecting files (max {MAX_FILES})...")
