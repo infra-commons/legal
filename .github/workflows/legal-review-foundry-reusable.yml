@@ -104,6 +104,11 @@ on:
         required: false
         default: ''
         type: string
+      foundry_account:
+        description: "Whose Azure AI Foundry account to use: rolliq or cashbucket. Any other name fails the run."
+        required: false
+        default: rolliq
+        type: string
       azure_client_id:
         description: "Entra ID app registration client ID (UUID) for GitHub OIDC login to Azure AI Foundry."
         required: true
@@ -113,7 +118,7 @@ on:
         required: true
         type: string
       azure_subscription_id:
-        description: "Azure subscription UUID holding rolliq-foundry-claude."
+        description: "Azure subscription UUID holding the chosen Foundry account."
         required: true
         type: string
 
@@ -150,6 +155,18 @@ jobs:
       - name: Install dependencies
         run: pip install anthropic==0.49.0 httpx==0.28.1 pyyaml==6.0.2
 
+      - name: Choose the Foundry account
+        id: foundry
+        env:
+          ACCOUNT: ${{ inputs.foundry_account }}
+        run: |
+          # A fixed list, not a caller-supplied address. Unknown names stop here.
+          case "$ACCOUNT" in
+            rolliq|cashbucket) ;;
+            *) echo "::error::foundry_account must be rolliq or cashbucket, got '$ACCOUNT'"; exit 1 ;;
+          esac
+          echo "base_url=https://${ACCOUNT}-foundry-claude.services.ai.azure.com/anthropic" >> "$GITHUB_OUTPUT"
+
       - name: Azure login (OIDC)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
@@ -169,6 +186,7 @@ jobs:
         id: review
         env:
           FOUNDRY_BEARER_TOKEN: ${{ steps.foundry_token.outputs.token }}
+          FOUNDRY_BASE_URL: ${{ steps.foundry.outputs.base_url }}
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
@@ -678,7 +696,7 @@ jobs:
 
 
           def run_review(api_key: str, diff: str, context: str, system_prompt: str) -> str:
-              client = anthropic.Anthropic(auth_token=api_key, base_url="https://rolliq-foundry-claude.services.ai.azure.com/anthropic")
+              client = anthropic.Anthropic(auth_token=api_key, base_url=os.environ["FOUNDRY_BASE_URL"])
               message = client.messages.create(
                   model=MODEL,
                   max_tokens=MAX_OUTPUT_TOKENS,
