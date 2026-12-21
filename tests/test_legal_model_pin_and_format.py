@@ -81,7 +81,7 @@ def test_all_three_reviewers_pin_the_same_current_model(fixture_name, request):
     about the same diff.
     """
     mod = request.getfixturevalue(fixture_name)
-    assert mod.MODEL == "claude-sonnet-5-5"
+    assert mod.MODEL == "claude-sonnet-5-6"
 
 
 @pytest.mark.parametrize("fixture_name", ["reviewer", "capture", "scan"])
@@ -115,7 +115,7 @@ def test_the_old_output_ceiling_is_gone_from_every_call_site(workflow_attr):
 def test_no_sampling_or_thinking_params_at_the_call_sites(workflow_attr, banned):
     """The request shape must stay within what current models accept.
 
-    claude-sonnet-5-5 (like claude-sonnet-5 before it) rejects non-default
+    claude-sonnet-5-6 (like claude-sonnet-5-5 before it) rejects
     `temperature`, `top_p`, `top_k` and `thinking.budget_tokens` with a 400,
     rejects `thinking: {type: "disabled"}`, and rejects assistant prefill. All three
     call sites pass only model/max_tokens/system/messages, which is why this swap

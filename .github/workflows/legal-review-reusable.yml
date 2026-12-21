@@ -205,7 +205,10 @@ jobs:
           # silently resurface settled false positives (the still-open gpt-4o -> gpt-5.5
           # regression) or, worse, read as clean. The format guards below are what make
           # this pin safe to move; do not move it again without re-reading them.
-          MODEL = "claude-sonnet-5-5"
+          # Moved again to claude-sonnet-5-6 on 2026-12-21 (same tier, same price). The
+          # *-foundry-reusable.yml variants stay on claude-sonnet-5-5 until a 5-6 Foundry
+          # deployment exists.
+          MODEL = "claude-sonnet-5-6"
           MARKER = "<!-- legal-review-bot -->"
           _COMMENT_AUTHOR = "github-actions[bot]"
           _SHA_RE = re.compile(r'^[0-9a-f]{40}$')
