@@ -200,8 +200,8 @@ def main() -> int:
         print(
             f"::error::`{family}` is unreleased: {reusable_path(family)} on this branch "
             f"differs from the content at `{pins[family]}`, so every consumer is still "
-            f"running the old version. release-legal-review.yml should have moved this tag; "
-            f"check whether it ran (and whether it's waiting on `legal-release` approval)."
+            f"running the old version. A push to `main` whose Tests pass releases automatically; "
+            f"check the newest `release-legal-review.yml` run log."
         )
     for line in errors:
         print(f"::error::{line}")
