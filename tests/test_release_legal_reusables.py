@@ -401,20 +401,25 @@ def test_not_stuck_errors_on_empty_run_list():
     assert any(m.startswith("::error::") and "no" in m.lower() for m in messages)
 
 
-def test_not_stuck_passes_for_a_recent_waiting_run():
+def test_not_stuck_notices_for_a_recent_waiting_run():
     now = datetime.now(timezone.utc)
     recent = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stuck, messages = not_stuck.evaluate([_run("waiting", recent)], now)
     assert stuck == []
-    assert not any(m.startswith("::error::") for m in messages)
+    assert any(m.startswith("::notice::") and "1h" in m for m in messages)
+    assert not any(m.startswith(("::error::", "::warning::")) for m in messages)
 
 
-def test_not_stuck_flags_a_run_held_past_the_threshold():
+def test_not_stuck_warns_for_a_run_held_past_the_threshold():
     now = datetime.now(timezone.utc)
     old = (now - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stuck, messages = not_stuck.evaluate([_run("waiting", old)], now)
     assert len(stuck) == 1
-    assert any(m.startswith("::error::") and "legal-release" in m for m in messages)
+    assert not any(m.startswith("::error::") for m in messages)
+    assert any(
+        m.startswith("::warning::") and "cancel it" in m and "legal-release" not in m
+        for m in messages
+    )
 
 
 def test_not_stuck_ignores_completed_runs():
@@ -422,39 +427,50 @@ def test_not_stuck_ignores_completed_runs():
     old = (now - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stuck, messages = not_stuck.evaluate([_run("completed", old)], now)
     assert stuck == []
-    assert not any(m.startswith("::error::") for m in messages)
+    assert not any(m.startswith(("::error::", "::warning::")) for m in messages)
 
 
-def test_not_stuck_distinguishes_a_concurrency_hold_from_the_approval_gate():
-    """A run held behind the concurrency group has no Approve button to press.
-
-    Its `pending_deployments` is empty; it is not at the gate at all. Telling the reviewer to
-    approve it names an action that does not exist for that run, which reads as if it worked.
-    """
+def test_not_stuck_warns_for_both_held_statuses_and_names_oldest_slot():
     now = datetime.now(timezone.utc)
     old = (now - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    _, gated = not_stuck.evaluate([_run("waiting", old, run_id=25)], now)
-    _, queued = not_stuck.evaluate([_run("pending", old, run_id=26)], now)
-
-    gate_msg = next(m for m in gated if m.startswith("::error::"))
-    queue_msg = next(m for m in queued if m.startswith("::error::"))
-
-    assert "approval gate" in gate_msg and "approve or cancel it" in gate_msg
-    assert "concurrency group" in queue_msg
-    assert "NOT at the approval gate" in queue_msg
-    assert "no approval to give on this run" in queue_msg
-
-
-def test_not_stuck_still_flags_both_kinds_of_hold():
-    """Distinguishing them must not make either stop counting as stuck."""
-    now = datetime.now(timezone.utc)
-    old = (now - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
     stuck, messages = not_stuck.evaluate(
         [_run("waiting", old, run_id=25), _run("pending", old, run_id=26)], now
     )
-
     assert len(stuck) == 2
-    assert sum(1 for m in messages if m.startswith("::error::")) == 2
+    assert sum(1 for m in messages if m.startswith("::warning::")) == 2
+    assert not any(m.startswith("::error::") for m in messages)
+    assert any(
+        m.startswith("::notice::") and "OLDEST holds the slot" in m for m in messages
+    )
+
+
+def _rel(run_id: int, conclusion: str | None, age_hours: float, event: str = "workflow_run", status: str = "completed") -> dict:
+    ts = (datetime.now(timezone.utc) - timedelta(hours=age_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"id": run_id, "status": status, "conclusion": conclusion, "event": event, "created_at": ts, "html_url": "https://x"}
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "timed_out"])
+def test_last_release_failing_is_an_error(conclusion):
+    errors = not_stuck.evaluate_last_release([_rel(20, conclusion, 2), _rel(19, "success", 30)])
+    assert len(errors) == 1 and errors[0].startswith("::error::") and "20" in errors[0]
+
+
+def test_last_release_newer_success_clears_older_failure():
+    assert not_stuck.evaluate_last_release([_rel(21, "success", 2), _rel(20, "failure", 30)]) == []
+
+
+def test_last_release_cancelled_is_not_a_failure():
+    assert not_stuck.evaluate_last_release([_rel(22, "cancelled", 2), _rel(21, "success", 30)]) == []
+
+
+def test_last_release_ignores_heartbeat_runs():
+    assert not_stuck.evaluate_last_release(
+        [_rel(23, "failure", 1, event="schedule"), _rel(21, "success", 30)]
+    ) == []
+
+
+def test_last_release_in_flight_defers_to_last_completed():
+    assert not_stuck.evaluate_last_release(
+        [_rel(24, None, 0.1, status="in_progress"), _rel(20, "timed_out", 30)]
+    )
 

@@ -1,23 +1,12 @@
 #!/usr/bin/env python3
-"""Fail when a release run has been waiting on its approval gate for too long.
+"""Fail when the newest release run failed; name (warn on) any held release run.
 
-Ported near-verbatim from
-`infra-commons/security/.github/scripts/check_release_not_stuck.py` (repo-agnostic beyond
-`WORKFLOW_FILE` and the `GITHUB_REPOSITORY` / `GITHUB_TOKEN` env vars it already reads).
-
-Why this exists
-----------------
-`release-legal-review.yml` gates its `release` job on the `legal-release` environment, so a
-release waits for a human before the moving tag reaches the fleet. That gate is correct.
-What it lacks on its own is any alarm for the state "nobody has approved for N days": a run
-sits in `waiting` indefinitely, `main` is green, the PR reads as shipped, and the only way to
-find out is for somebody to open the Actions tab and go looking.
-
-That is the same shape as the thing the release automation itself was built to end. An
-unreleased fix is indistinguishable from a released one from inside the repository; an
-unapproved release is indistinguishable from an approved one unless something reads the run
-list and says otherwise. The `verify` job's other check proves the tags landed. This proves
-nothing is silently queued up behind a human who did not notice they were being asked.
+Mirrors `infra-commons/security/.github/scripts/check_release_not_stuck.py` (since
+`infra-commons/security#199`, 2026-11-10): `release-legal-review.yml` no longer gates
+`release` on the `legal-release` environment. The operator's merge is the ship decision,
+and green `Tests` after it release automatically. Held runs therefore warn instead of
+failing, while a stale tag still fails `check_legal_reusable_tags_released.py` and a failed
+release run fails `evaluate_last_release`.
 """
 
 from __future__ import annotations
@@ -32,24 +21,14 @@ from datetime import datetime, timezone
 GITHUB_API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 WORKFLOW_FILE = "release-legal-review.yml"
 
-# A run in one of these has been created and is not running: it is either held by a
-# deployment protection rule (`waiting`) or held behind the concurrency group (`queued` /
-# `pending`). Both mean the release has not happened, and neither reports itself anywhere.
-#
-# They are held by DIFFERENT things and take different actions, so they are reported
-# separately. A run at the gate has a live `pending_deployments` entry and an Approve button;
-# a run behind the concurrency group has an EMPTY one and no button at all -- it advances
-# only when the run ahead of it clears. Reporting the second as "waiting on `legal-release`"
-# sends the reviewer to a control that does not exist for that run, which is worse than
-# silence because it looks like it worked.
-_GATE_STATUSES = frozenset({"waiting", "action_required", "requested"})
-_CONCURRENCY_STATUSES = frozenset({"queued", "pending"})
-_HELD_STATUSES = _GATE_STATUSES | _CONCURRENCY_STATUSES
+# A run in one of these has been created and is not running. With no approval gate, a held
+# run warns instead of failing; a stale tag behind it still fails the tag check.
+_HELD_STATUSES = frozenset({"waiting", "queued", "pending", "action_required", "requested"})
 
-# A release nobody has approved overnight is ordinary — the reviewer is asleep. A day later
-# it is not, and by then a fix merged behind it has been unreleased for a day with every
-# symptom reading as shipped.
+# Threshold governs the warning; it never fails the check.
 DEFAULT_THRESHOLD_HOURS = 24
+
+_FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 
 
 def _parse_ts(value: str) -> datetime:
@@ -79,38 +58,68 @@ def evaluate(runs, now: datetime, threshold_hours: float = DEFAULT_THRESHOLD_HOU
         return [], messages
 
     stuck = []
+    held_below = []
     for run in runs:
         if run.get("status") not in _HELD_STATUSES:
             continue
         created = _parse_ts(run["created_at"])
         held_hours = (now - created).total_seconds() / 3600
         if held_hours < threshold_hours:
+            held_below.append(run)
+            messages.append(
+                f"::notice::Release run {run['id']} is `{run['status']}`, held "
+                f"{held_hours:.0f}h (since {run['created_at']}) — under the "
+                f"{threshold_hours:.0f}h threshold. If a tag-staleness check failed in "
+                f"this run, this is why: a held release moves no tags. "
+                f"{run.get('html_url', '(no url)')}"
+            )
             continue
         stuck.append(run)
-        if run.get("status") in _GATE_STATUSES:
-            held_by = (
-                "It is at the `legal-release` approval gate and is waiting on a reviewer; "
-                "approve or cancel it"
-            )
-        else:
-            held_by = (
-                "It is held behind the `release-legal-review` concurrency group, NOT at the "
-                "approval gate -- there is no approval to give on this run. It advances only "
-                "once the run ahead of it is approved or cancelled"
-            )
         messages.append(
-            f"::error::Release run {run['id']} has been `{run['status']}` for "
-            f"{held_hours:.0f}h (since {run['created_at']}). A held release moves no tags, so "
-            f"every reusable merged behind it is unreleased while `main` reads as shipped. "
-            f"{held_by}: {run.get('html_url', '(no url)')}"
+            f"::warning::Release run {run['id']} has been `{run['status']}` for "
+            f"{held_hours:.0f}h (since {run['created_at']}). With no approval gate this "
+            f"should not happen; a held release moves no tags, so check the runners and "
+            f"the concurrency group, or cancel it: {run.get('html_url', '(no url)')}"
         )
 
-    if not stuck:
+    if len(stuck) + len(held_below) > 1:
         messages.append(
-            f"No `{WORKFLOW_FILE}` run has been held longer than {threshold_hours:.0f}h "
-            f"({len(runs)} run(s) checked). ✅"
+            f"::notice::{len(stuck) + len(held_below)} release runs are held at once. "
+            f"They share one concurrency group, so the OLDEST holds the slot and the "
+            f"others cannot proceed until it finishes; cancelling the stale ones clears it."
+        )
+
+    if not stuck and not held_below:
+        messages.append(
+            f"No `{WORKFLOW_FILE}` run is held at all ({len(runs)} run(s) checked). ✅"
+        )
+    elif not stuck:
+        messages.append(
+            f"No `{WORKFLOW_FILE}` run has been held longer than {threshold_hours:.0f}h, "
+            f"but {len(held_below)} IS held and named above ({len(runs)} run(s) checked)."
         )
     return stuck, messages
+
+
+def evaluate_last_release(runs):
+    """Error messages if the newest completed release run failed, else [].
+
+    Only `workflow_run` runs release; `schedule`/`workflow_dispatch` runs are this
+    heartbeat. A newer success clears an older failure.
+    """
+    releases = [
+        r for r in runs if r.get("event") == "workflow_run" and r.get("status") == "completed"
+    ]
+    if not releases:
+        return []
+    newest = max(releases, key=lambda r: _parse_ts(r["created_at"]))
+    if newest.get("conclusion") not in _FAILED_CONCLUSIONS:
+        return []
+    return [
+        f"::error::The newest release run {newest['id']} concluded "
+        f"`{newest['conclusion']}` (created {newest['created_at']}). Read its log: "
+        f"{newest.get('html_url', '(no url)')}"
+    ]
 
 
 def fetch_runs(repo: str, token: str, per_page: int = 50):
@@ -151,6 +160,7 @@ def main() -> int:
         return 1
 
     stuck, messages = evaluate(runs, datetime.now(timezone.utc))
+    messages = messages + evaluate_last_release(runs)
     for message in messages:
         print(message)
 

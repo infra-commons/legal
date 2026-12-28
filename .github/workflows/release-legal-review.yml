@@ -4,7 +4,7 @@ name: Release legal reusables
 # passes, and then asserts the tag actually landed. Adapted from
 # infra-commons/security/.github/workflows/release-composites.yml, whose mechanism shape
 # (tests-gated, content-hash comparison, immutable-tag-then-moving-tag, a separate verify
-# job, a human-approval environment) transfers directly — but its identity does not.
+# job) transfers directly — but its identity does not.
 #
 # Why this runs as the `infra-commons-bot` App and not `GITHUB_TOKEN`
 # ---------------------------------------------------------------------
@@ -29,15 +29,15 @@ name: Release legal reusables
 # work: only an App-authenticated push can move `legal-review/v1` at all. This was proven
 # live against a disposable `zz-probe/v1` tag before this workflow shipped, not assumed.
 #
-# Why the `legal-release` environment gate exists even though the App bypass is airtight
-# -----------------------------------------------------------------------------------------
-# The ruleset makes the App the only thing that CAN move the tag; it says nothing about
-# WHEN it should. `legal-review / gate` is a required check on multiple caller repos with no
-# per-caller pin review once they track the tag — `Tests` passing is a statement about this
-# repo, not a decision to ship to the fleet. The `legal-release` environment (required
-# reviewer, mirrors `infra-commons/security`'s `fleet-release`) is the one deliberate act
-# left on this path; it must exist with its `required_reviewers` rule BEFORE this file
-# merges, or GitHub auto-creates it unprotected the first time it's referenced.
+# No approval step on purpose (mirrors infra-commons/security#199, 2026-11-10)
+# ---------------------------------------------------------------------------
+# Merges to `main` here are made from the operator's own GitHub account; the automation
+# account opens PRs but does not merge them. That merge is the deliberate decision to ship
+# to the fleet, so green `Tests` after it IS the release. The old `legal-release`
+# environment approval asked for the same decision a second time and jammed the
+# `release-legal-review` concurrency slot for days. `Tests` is now the only automated check
+# between a merge and callers tracking `legal-review/v1`. The `legal-release` environment
+# still exists in repo settings (with 0 environment secrets) but nothing references it.
 #
 # The org secret grant is a deliberate, separate, operator-executed step
 # --------------------------------------------------------------------------
@@ -85,7 +85,8 @@ jobs:
           && github.event.workflow_run.event == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: legal-release
+    # No approval step on purpose (mirrors infra-commons/security#199): the operator's
+    # merge to `main` + green `Tests` IS the release.
     permissions:
       contents: read
     steps:
@@ -145,7 +146,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # for the stuck-approval check below
+      actions: read # for the release-outcome check below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -160,10 +161,10 @@ jobs:
       - name: Check every legal reusable's moving tag is released
         run: python .github/scripts/check_legal_reusable_tags_released.py
 
-      - name: Check no release is stuck awaiting approval
-        # `if: always()` because a stale tag and a stuck approval are usually the same
-        # incident, and the stuck approval is the explanation — skipping this when the step
-        # above fails would withhold the diagnosis exactly when it's needed.
+      - name: Check the last release did not fail
+        # Fails if the newest completed release run failed; warns on held/queued runs.
+        # `if: always()` because a stale tag and a failed or held release are usually the
+        # same incident, and this step names the cause.
         if: always()
         env:
           GITHUB_TOKEN: ${{ github.token }}
